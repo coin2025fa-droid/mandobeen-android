@@ -76,18 +76,29 @@ jobs:
       - name: Apply custom launcher icon after Capacitor sync
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          echo "Checking custom icons..."
-          if [ -f "icon.png" ]; then
-            mkdir -p android/app/src/main/res/mipmap-hdpi
-            mkdir -p android/app/src/main/res/mipmap-mdpi
-            mkdir -p android/app/src/main/res/mipmap-xhdpi
-            mkdir -p android/app/src/main/res/mipmap-xxhdpi
-            mkdir -p android/app/src/main/res/mipmap-xxxhdpi
-            cp icon.png android/app/src/main/res/mipmap-hdpi/ic_launcher.png || true
-            cp icon.png android/app/src/main/res/mipmap-mdpi/ic_launcher.png || true
-            cp icon.png android/app/src/main/res/mipmap-xhdpi/ic_launcher.png || true
-            cp icon.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png || true
-            cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
+          ICON_FILE=""
+          for candidate in "icon.png" "app-icon.png" "logo.png" "assets/icon.png" "www/icon.png" "public/icon.png"; do
+            if [ -f "$candidate" ]; then
+              ICON_FILE="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$ICON_FILE" ]; then
+            ICON_FILE=$(find . -maxdepth 3 -iname "*icon*.png" -o -iname "*logo*.png" 2>/dev/null | head -n 1)
+          fi
+
+          if [ -n "$ICON_FILE" ]; then
+            echo "Using icon: $ICON_FILE"
+            RES_DIR="android/app/src/main/res"
+            for d in mipmap-hdpi mipmap-mdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+              mkdir -p "$RES_DIR/$d"
+              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher.png"
+              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher_round.png"
+              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher_foreground.png"
+            done
+          else
+            echo "No custom icon found."
           fi
 
       - name: Build APK
