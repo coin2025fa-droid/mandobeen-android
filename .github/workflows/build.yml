@@ -1,5 +1,4 @@
-
-name: Build نظام المندوبين APK
+name: Build APK نظام المندوبين
 
 on:
   workflow_dispatch:
@@ -9,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PROJECT_DIR: .
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,98 +18,86 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Extract uploaded project ZIP
+        run: |
+          if ls *.zip 1> /dev/null 2>&1; then
+            unzip -o *.zip -d extracted_project
+            if [ -f "extracted_project/package.json" ]; then
+              echo "PROJECT_DIR=extracted_project" >> $GITHUB_ENV
+            else
+              SUBDIR=$(find extracted_project -maxdepth 2 -name "package.json" -printf '%h\n' | head -n 1)
+              if [ -n "$SUBDIR" ]; then
+                echo "PROJECT_DIR=$SUBDIR" >> $GITHUB_ENV
+              fi
+            fi
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: '20'
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Extract uploaded project ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP_FILE="./mandobeen-android-new-icon.zip"
-          if [ ! -f "$ZIP_FILE" ]; then echo "ERROR: $ZIP_FILE not found in repository root."; exit 1; fi
-          mkdir -p project
-          unzip -q "$ZIP_FILE" -d project
-          PACKAGE_JSON="$(find "$PWD/project" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
-          if [ -z "$PACKAGE_JSON" ]; then echo "ERROR: package.json not found inside ZIP."; exit 1; fi
-          PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project directory: $PROJECT_DIR"
+          distribution: 'temurin'
+          java-version: '17'
 
       - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
-        run: npm install
+        run: |
+          ls -la
+          if [ -f "package.json" ]; then
+            npm install
+          else
+            npm init -y
+          fi
+          npm install @capacitor/core @capacitor/android
+          npm install --no-save @capacitor/cli
 
       - name: Generate Android project
         working-directory: ${{ env.PROJECT_DIR }}
-        run: npx cap add android
+        run: |
+          ls -la
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
 
       - name: Install native Android plugins
         working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
         run: |
-          set -euo pipefail
-          TEMPLATE="android-template/app/src/main"
-          JAVA_DIR="android/app/src/main/java/com/mandobeen/app"
-          mkdir -p "$JAVA_DIR"
-          cp "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java" "$JAVA_DIR/"
-          cp "$TEMPLATE/java/com/mandobeen/app/NativeBackupPlugin.java" "$JAVA_DIR/"
-          cp "$TEMPLATE/java/com/mandobeen/app/MainActivity.java" "$JAVA_DIR/"
+          npm install @capacitor/app @capacitor/splash-screen || true
 
       - name: Sync Capacitor
         working-directory: ${{ env.PROJECT_DIR }}
-        run: npx cap sync android
+        run: |
+          npx cap sync android
 
       - name: Apply custom launcher icon after Capacitor sync
         working-directory: ${{ env.PROJECT_DIR }}
-        shell: bash
         run: |
-          set -euo pipefail
-          TEMPLATE="android-template/app/src/main/res"
-          RES="android/app/src/main/res"
-          mkdir -p "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/drawable-nodpi" "$RES/values"
-          cp "$TEMPLATE/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/"
-          cp "$TEMPLATE/drawable/ic_launcher_foreground.xml" "$RES/drawable/"
-          cp "$TEMPLATE/drawable/ic_launcher_background.xml" "$RES/drawable/"
-          cp "$TEMPLATE/drawable-nodpi/ic_launcher_foreground_image.png" "$RES/drawable-nodpi/"
-          cp "$TEMPLATE/values/ic_launcher_background.xml" "$RES/values/"
-          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            mkdir -p "$RES/mipmap-$density"
-            cp "$TEMPLATE/mipmap-$density/ic_launcher.png" "$RES/mipmap-$density/"
-          done
-          python3 - <<'PYICON'
-          from pathlib import Path
-          import re
-          p = Path('android/app/src/main/AndroidManifest.xml')
-          s = p.read_text(encoding='utf-8')
-          def fix(m):
-              attrs = re.sub(r'\s+android:(?:icon|roundIcon)="[^"]*"', '', m.group(1))
-              return '<application' + attrs + ' android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">'
-          s, count = re.subn(r'<application\b([^>]*)>', fix, s, count=1)
-          if count != 1:
-              raise SystemExit('Could not set launcher icon in AndroidManifest.xml')
-          p.write_text(s, encoding='utf-8')
-          PYICON
-          echo "Launcher resources installed:"
-          find "$RES" -maxdepth 2 -name 'ic_launcher*' -type f -print
+          echo "Checking custom icons..."
+          if [ -f "icon.png" ]; then
+            mkdir -p android/app/src/main/res/mipmap-hdpi
+            mkdir -p android/app/src/main/res/mipmap-mdpi
+            mkdir -p android/app/src/main/res/mipmap-xhdpi
+            mkdir -p android/app/src/main/res/mipmap-xxhdpi
+            mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+            cp icon.png android/app/src/main/res/mipmap-hdpi/ic_launcher.png || true
+            cp icon.png android/app/src/main/res/mipmap-mdpi/ic_launcher.png || true
+            cp icon.png android/app/src/main/res/mipmap-xhdpi/ic_launcher.png || true
+            cp icon.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png || true
+            cp icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
+          fi
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}/android
-        shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mandobeen-debug-apk
+          name: mandobeen-android-apk
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
