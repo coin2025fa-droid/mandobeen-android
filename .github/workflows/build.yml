@@ -76,6 +76,24 @@ jobs:
             cp -f "$TEMPLATE/java/com/mandobeen/app/"*.java "$JAVA_DIR/"
           fi
 
+      - name: Fix NativeBackupPlugin newline literal
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          TARGET="android/app/src/main/java/com/mandobeen/app/NativeBackupPlugin.java"
+          if [ -f "$TARGET" ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("android/app/src/main/java/com/mandobeen/app/NativeBackupPlugin.java")
+          s = p.read_text(encoding="utf-8")
+          s = re.sub(r"\.append\('\s*\r?\n\s*'\)", ".append('\\\\n')", s)
+          s = s.replace(".append('\n')", ".append('\\\\n')")
+          s = s.replace(".append('\r')", ".append('\\\\n')")
+          p.write_text(s, encoding="utf-8")
+          PY
+          fi
+
       - name: Sync Capacitor
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
@@ -117,7 +135,6 @@ jobs:
 
           if [ -n "$ICON_SRC" ] && command -v python3 >/dev/null 2>&1; then
             python3 - <<'PY'
-          import os
           from pathlib import Path
           candidates = ["www/icon.jpg", "www/icon.png", "icon.png", "icon.jpg", "app-icon.png", "logo.png"]
           src = next((c for c in candidates if Path(c).exists()), None)
