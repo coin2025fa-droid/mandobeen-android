@@ -1,11 +1,9 @@
-
 name: Build نظام المندوبين APK
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -13,7 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,27 +30,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in repository root."
-            exit 1
-          fi
-
+          if [ -z "$ZIP_FILE" ]; then echo "ERROR: No ZIP file found in repository root."; exit 1; fi
           mkdir -p project
           unzip -q "$ZIP_FILE" -d project
-
           PACKAGE_JSON="$(find "$PWD/project" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
-
-          if [ -z "$PACKAGE_JSON" ]; then
-            echo "ERROR: package.json not found inside ZIP."
-            exit 1
-          fi
-
+          if [ -z "$PACKAGE_JSON" ]; then echo "ERROR: package.json not found inside ZIP."; exit 1; fi
           PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
           echo "Project directory: $PROJECT_DIR"
 
       - name: Install dependencies
@@ -64,65 +48,34 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap add android
 
-      - name: Install native printing plugin and app icon
+      - name: Install native Android plugins and launcher icon
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
           set -euo pipefail
-
           TEMPLATE="android-template/app/src/main"
-
-          test -f "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java"
-          test -f "$TEMPLATE/java/com/mandobeen/app/MainActivity.java"
-          test -f "$TEMPLATE/res/mipmap-anydpi-v26/ic_launcher.xml"
-          test -f "$TEMPLATE/res/drawable/ic_launcher_foreground.xml"
-          test -f "$TEMPLATE/res/values/ic_launcher_background.xml"
-
-          mkdir -p android/app/src/main/java/com/mandobeen/app
-
-          cp "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java" \
-             android/app/src/main/java/com/mandobeen/app/
-
-          cp "$TEMPLATE/java/com/mandobeen/app/MainActivity.java" \
-             android/app/src/main/java/com/mandobeen/app/
-
-          mkdir -p android/app/src/main/res/mipmap-anydpi-v26
-          mkdir -p android/app/src/main/res/drawable
-          mkdir -p android/app/src/main/res/values
-
-          cp "$TEMPLATE/res/mipmap-anydpi-v26/ic_launcher.xml" \
-             android/app/src/main/res/mipmap-anydpi-v26/
-
-          cp "$TEMPLATE/res/drawable/ic_launcher_foreground.xml" \
-             android/app/src/main/res/drawable/
-
-          cp "$TEMPLATE/res/values/ic_launcher_background.xml" \
-             android/app/src/main/res/values/
-
+          JAVA_DIR="android/app/src/main/java/com/mandobeen/app"
+          RES="android/app/src/main/res"
+          mkdir -p "$JAVA_DIR" "$RES/mipmap-anydpi-v26" "$RES/drawable" "$RES/values"
+          cp "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java" "$JAVA_DIR/"
+          cp "$TEMPLATE/java/com/mandobeen/app/NativeBackupPlugin.java" "$JAVA_DIR/"
+          cp "$TEMPLATE/java/com/mandobeen/app/MainActivity.java" "$JAVA_DIR/"
+          cp "$TEMPLATE/res/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/"
+          cp "$TEMPLATE/res/drawable/ic_launcher_foreground.xml" "$RES/drawable/"
+          cp "$TEMPLATE/res/drawable/ic_launcher_background.xml" "$RES/drawable/"
+          cp "$TEMPLATE/res/values/ic_launcher_background.xml" "$RES/values/"
           python3 - <<'PY'
           from pathlib import Path
           import re
-
-          manifest = Path("android/app/src/main/AndroidManifest.xml")
-          content = manifest.read_text(encoding="utf-8")
-
-          content = re.sub(
-              r'<application\b([^>]*)>',
-              lambda match: (
-                  '<application'
-                  + re.sub(
-                      r'\s+android:(?:icon|roundIcon)="[^"]*"',
-                      '',
-                      match.group(1)
-                  )
-                  + ' android:icon="@mipmap/ic_launcher"'
-                  + ' android:roundIcon="@mipmap/ic_launcher">'
-              ),
-              content,
-              count=1
-          )
-
-          manifest.write_text(content, encoding="utf-8")
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text(encoding='utf-8')
+          def fix(m):
+              attrs = re.sub(r'\s+android:(?:icon|roundIcon)="[^"]*"', '', m.group(1))
+              return '<application' + attrs + ' android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">'
+          s, count = re.subn(r'<application\b([^>]*)>', fix, s, count=1)
+          if count != 1:
+              raise SystemExit('Could not set launcher icon in AndroidManifest.xml')
+          p.write_text(s, encoding='utf-8')
           PY
 
       - name: Sync Capacitor
