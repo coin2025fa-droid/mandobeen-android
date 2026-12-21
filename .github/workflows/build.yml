@@ -18,24 +18,31 @@ jobs:
         with:
           node-version: 22
 
-      - name: Extract project ZIP
-        run: |
-          unzip -o mandobeen-android-project.zip -d project
-          cd project
-          npm install
-          npx cap add android
-          npm run build --if-present
-          npx cap sync android
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Build APK
+      - name: Extract project ZIP
         run: |
-          cd project/android
+          unzip -o mandobeen-android-project.zip -d project
+
+      - name: Install dependencies
+        working-directory: project/mandobeen-android-project
+        run: npm install
+
+      - name: Add Android platform
+        working-directory: project/mandobeen-android-project
+        run: npx cap add android
+
+      - name: Sync Android
+        working-directory: project/mandobeen-android-project
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: project/mandobeen-android-project/android
+        run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
@@ -43,4 +50,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Mandobeen-APK
-          path: project/android/app/build/outputs/apk/debug/app-debug.apk
+          path: project/mandobeen-android-project/android/app/build/outputs/apk/debug/app-debug.apk
