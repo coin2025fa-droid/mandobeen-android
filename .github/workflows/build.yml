@@ -1,3 +1,4 @@
+
 name: Build نظام المندوبين APK
 
 on:
@@ -14,21 +15,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Extract uploaded project ZIP
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
-          if [ -z "$ZIP_FILE" ]; then echo "ERROR: No ZIP file found in repository root."; exit 1; fi
+          ZIP_FILE="./mandobeen-android-new-icon.zip"
+          if [ ! -f "$ZIP_FILE" ]; then echo "ERROR: $ZIP_FILE not found in repository root."; exit 1; fi
           mkdir -p project
           unzip -q "$ZIP_FILE" -d project
           PACKAGE_JSON="$(find "$PWD/project" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
@@ -36,12 +40,15 @@ jobs:
           PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project directory: $PROJECT_DIR"
+
       - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm install
+
       - name: Generate Android project
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap add android
+
       - name: Install native Android plugins
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
@@ -53,9 +60,11 @@ jobs:
           cp "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java" "$JAVA_DIR/"
           cp "$TEMPLATE/java/com/mandobeen/app/NativeBackupPlugin.java" "$JAVA_DIR/"
           cp "$TEMPLATE/java/com/mandobeen/app/MainActivity.java" "$JAVA_DIR/"
+
       - name: Sync Capacitor
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap sync android
+
       - name: Apply custom launcher icon after Capacitor sync
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
@@ -86,12 +95,16 @@ jobs:
               raise SystemExit('Could not set launcher icon in AndroidManifest.xml')
           p.write_text(s, encoding='utf-8')
           PYICON
+          echo "Launcher resources installed:"
+          find "$RES" -maxdepth 2 -name 'ic_launcher*' -type f -print
+
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}/android
         shell: bash
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
