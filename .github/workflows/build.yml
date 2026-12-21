@@ -1,5 +1,5 @@
 
-name: Build Mandobeen Android APK
+name: Build نظام المندوبين APK
 
 on:
   workflow_dispatch:
@@ -22,41 +22,37 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: ''
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
-      - name: Extract project ZIP
+      - name: Extract uploaded project ZIP
+        shell: bash
         run: |
-          mkdir -p project
+          set -euo pipefail
 
-          ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
+          ZIP_FILE="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP file not found"
+            echo "ERROR: No ZIP file found in repository root."
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP_FILE"
-          unzip -o "$ZIP_FILE" -d project
+          mkdir -p project
+          unzip -q "$ZIP_FILE" -d project
 
-      - name: Locate project folder
-        run: |
-          PACKAGE_FILE=$(find project -type f -name package.json \
-            -not -path "*/node_modules/*" | head -n 1)
+          PACKAGE_JSON="$(find "$PWD/project" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
 
-          if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found"
-            find project -maxdepth 4 -type f
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "ERROR: package.json not found inside ZIP."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PACKAGE_FILE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           echo "Project directory: $PROJECT_DIR"
 
@@ -64,13 +60,70 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: npm install
 
-      - name: Build web project
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: npm run build --if-present
-
-      - name: Add Android platform
+      - name: Generate Android project
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap add android
+
+      - name: Install native printing plugin and app icon
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEMPLATE="android-template/app/src/main"
+
+          test -f "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java"
+          test -f "$TEMPLATE/java/com/mandobeen/app/MainActivity.java"
+          test -f "$TEMPLATE/res/mipmap-anydpi-v26/ic_launcher.xml"
+          test -f "$TEMPLATE/res/drawable/ic_launcher_foreground.xml"
+          test -f "$TEMPLATE/res/values/ic_launcher_background.xml"
+
+          mkdir -p android/app/src/main/java/com/mandobeen/app
+
+          cp "$TEMPLATE/java/com/mandobeen/app/NativePrintPlugin.java" \
+             android/app/src/main/java/com/mandobeen/app/
+
+          cp "$TEMPLATE/java/com/mandobeen/app/MainActivity.java" \
+             android/app/src/main/java/com/mandobeen/app/
+
+          mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+          mkdir -p android/app/src/main/res/drawable
+          mkdir -p android/app/src/main/res/values
+
+          cp "$TEMPLATE/res/mipmap-anydpi-v26/ic_launcher.xml" \
+             android/app/src/main/res/mipmap-anydpi-v26/
+
+          cp "$TEMPLATE/res/drawable/ic_launcher_foreground.xml" \
+             android/app/src/main/res/drawable/
+
+          cp "$TEMPLATE/res/values/ic_launcher_background.xml" \
+             android/app/src/main/res/values/
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text(encoding="utf-8")
+
+          content = re.sub(
+              r'<application\b([^>]*)>',
+              lambda match: (
+                  '<application'
+                  + re.sub(
+                      r'\s+android:(?:icon|roundIcon)="[^"]*"',
+                      '',
+                      match.group(1)
+                  )
+                  + ' android:icon="@mipmap/ic_launcher"'
+                  + ' android:roundIcon="@mipmap/ic_launcher">'
+              ),
+              content,
+              count=1
+          )
+
+          manifest.write_text(content, encoding="utf-8")
+          PY
 
       - name: Sync Capacitor
         working-directory: ${{ env.PROJECT_DIR }}
@@ -78,13 +131,14 @@ jobs:
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}/android
+        shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Mandobeen-Android-APK
+          name: mandobeen-debug-apk
           path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
