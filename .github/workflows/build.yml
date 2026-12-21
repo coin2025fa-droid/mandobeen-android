@@ -20,14 +20,15 @@ jobs:
 
       - name: Extract uploaded project ZIP
         run: |
+          set -euo pipefail
           if ls *.zip 1> /dev/null 2>&1; then
             unzip -o *.zip -d extracted_project
             if [ -f "extracted_project/package.json" ]; then
-              echo "PROJECT_DIR=extracted_project" >> $GITHUB_ENV
+              echo "PROJECT_DIR=extracted_project" >> "$GITHUB_ENV"
             else
-              SUBDIR=$(find extracted_project -maxdepth 2 -name "package.json" -printf '%h\n' | head -n 1)
+              SUBDIR=$(find extracted_project -maxdepth 3 -name "package.json" -not -path '*/node_modules/*' -printf '%h\n' | head -n 1)
               if [ -n "$SUBDIR" ]; then
-                echo "PROJECT_DIR=$SUBDIR" >> $GITHUB_ENV
+                echo "PROJECT_DIR=$SUBDIR" >> "$GITHUB_ENV"
               fi
             fi
           fi
@@ -35,7 +36,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -46,6 +47,7 @@ jobs:
       - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          set -euo pipefail
           ls -la
           if [ -f "package.json" ]; then
             npm install
@@ -58,7 +60,7 @@ jobs:
       - name: Generate Android project
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          ls -la
+          set -euo pipefail
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -66,44 +68,104 @@ jobs:
       - name: Install native Android plugins
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          npm install @capacitor/app @capacitor/splash-screen || true
+          set -euo pipefail
+          TEMPLATE="android-template/app/src/main"
+          JAVA_DIR="android/app/src/main/java/com/mandobeen/app"
+          if [ -d "$TEMPLATE/java/com/mandobeen/app" ]; then
+            mkdir -p "$JAVA_DIR"
+            cp -f "$TEMPLATE/java/com/mandobeen/app/"*.java "$JAVA_DIR/"
+          fi
 
       - name: Sync Capacitor
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          set -euo pipefail
           npx cap sync android
 
       - name: Apply custom launcher icon after Capacitor sync
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          ICON_FILE=""
-          for candidate in "icon.png" "app-icon.png" "logo.png" "assets/icon.png" "www/icon.png" "public/icon.png"; do
-            if [ -f "$candidate" ]; then
-              ICON_FILE="$candidate"
+          set -euo pipefail
+          RES="android/app/src/main/res"
+          TEMPLATE_RES="android-template/app/src/main/res"
+
+          rm -rf "$RES/mipmap-anydpi-v26"
+
+          if [ -d "$TEMPLATE_RES" ]; then
+            mkdir -p "$RES/drawable" "$RES/drawable-nodpi" "$RES/values"
+            [ -f "$TEMPLATE_RES/drawable/ic_launcher_background.xml" ] && cp -f "$TEMPLATE_RES/drawable/ic_launcher_background.xml" "$RES/drawable/"
+            [ -f "$TEMPLATE_RES/drawable/ic_launcher_foreground.xml" ] && cp -f "$TEMPLATE_RES/drawable/ic_launcher_foreground.xml" "$RES/drawable/"
+            [ -f "$TEMPLATE_RES/drawable-nodpi/ic_launcher_foreground_image.png" ] && cp -f "$TEMPLATE_RES/drawable-nodpi/ic_launcher_foreground_image.png" "$RES/drawable-nodpi/"
+            [ -f "$TEMPLATE_RES/values/ic_launcher_background.xml" ] && cp -f "$TEMPLATE_RES/values/ic_launcher_background.xml" "$RES/values/"
+            for d in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+              mkdir -p "$RES/$d"
+              if [ -f "$TEMPLATE_RES/$d/ic_launcher.png" ]; then
+                cp -f "$TEMPLATE_RES/$d/ic_launcher.png" "$RES/$d/ic_launcher.png"
+                cp -f "$TEMPLATE_RES/$d/ic_launcher.png" "$RES/$d/ic_launcher_round.png"
+                cp -f "$TEMPLATE_RES/$d/ic_launcher.png" "$RES/$d/ic_launcher_foreground.png"
+              fi
+            done
+          fi
+
+          ICON_SRC=""
+          for c in "www/icon.jpg" "www/icon.png" "icon.png" "icon.jpg" "app-icon.png" "logo.png"; do
+            if [ -f "$c" ]; then
+              ICON_SRC="$c"
               break
             fi
           done
 
-          if [ -z "$ICON_FILE" ]; then
-            ICON_FILE=$(find . -maxdepth 3 -iname "*icon*.png" -o -iname "*logo*.png" 2>/dev/null | head -n 1)
+          if [ -n "$ICON_SRC" ] && command -v python3 >/dev/null 2>&1; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          candidates = ["www/icon.jpg", "www/icon.png", "icon.png", "icon.jpg", "app-icon.png", "logo.png"]
+          src = next((c for c in candidates if Path(c).exists()), None)
+          if src:
+              try:
+                  from PIL import Image
+                  im = Image.open(src).convert("RGB")
+                  sizes = {
+                      "mipmap-mdpi": 48,
+                      "mipmap-hdpi": 72,
+                      "mipmap-xhdpi": 96,
+                      "mipmap-xxhdpi": 144,
+                      "mipmap-xxxhdpi": 192,
+                  }
+                  res = Path("android/app/src/main/res")
+                  for folder, sz in sizes.items():
+                      d = res / folder
+                      d.mkdir(parents=True, exist_ok=True)
+                      out = im.resize((sz, sz), Image.LANCZOS)
+                      out.save(d / "ic_launcher.png", "PNG")
+                      out.save(d / "ic_launcher_round.png", "PNG")
+                      out.save(d / "ic_launcher_foreground.png", "PNG")
+                  fg = res / "drawable-nodpi"
+                  fg.mkdir(parents=True, exist_ok=True)
+                  im.resize((512, 512), Image.LANCZOS).save(fg / "ic_launcher_foreground_image.png", "PNG")
+                  print("Applied icon from:", src)
+              except Exception as e:
+                  print("PIL fallback:", e)
+          PY
           fi
 
-          if [ -n "$ICON_FILE" ]; then
-            echo "Using icon: $ICON_FILE"
-            RES_DIR="android/app/src/main/res"
-            for d in mipmap-hdpi mipmap-mdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-              mkdir -p "$RES_DIR/$d"
-              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher.png"
-              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher_round.png"
-              cp -f "$ICON_FILE" "$RES_DIR/$d/ic_launcher_foreground.png"
-            done
-          else
-            echo "No custom icon found."
-          fi
+          python3 - <<'PYICON'
+          from pathlib import Path
+          import re
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          if p.exists():
+              s = p.read_text(encoding='utf-8')
+              def fix(m):
+                  attrs = re.sub(r'\s+android:(?:icon|roundIcon)="[^"]*"', '', m.group(1))
+                  return '<application' + attrs + ' android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">'
+              s, _ = re.subn(r'<application\b([^>]*)>', fix, s, count=1)
+              p.write_text(s, encoding='utf-8')
+          PYICON
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: |
+          set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleDebug
 
